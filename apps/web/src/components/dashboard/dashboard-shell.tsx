@@ -6158,6 +6158,19 @@ function VisitorIdentityCard({ detail, live }: { detail: VisitorDetail | null; l
         </div>
       )}
 
+      {/* An empty space where the map goes reads as a broken feature. Say which of the three
+          reasons it is, so nobody goes looking for a bug that isn't there. */}
+      {!hasPosition && (
+        <div className="mt-4 rounded-lg border border-dashed border-[#3a3a42] px-3 py-4 text-center text-xs text-white/45">
+          <MapPin className="mx-auto mb-1.5 h-4 w-4 text-white/25" aria-hidden />
+          {!detail.ip
+            ? "No map: this is a test chat, so nobody actually visited from a browser."
+            : location
+              ? "No map: this visit was recorded before coordinates were kept."
+              : "No map: their address could not be placed — usually a local or private network."}
+        </div>
+      )}
+
       <div className="mt-4 space-y-2.5 border-t border-[#303036] pt-4 text-xs">
         <p className="font-bold text-white/60">Additional info</p>
         <div className="flex items-center gap-2 text-white/75">

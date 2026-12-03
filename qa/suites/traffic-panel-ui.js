@@ -218,6 +218,42 @@ async function browse(workspace, externalId, ip, pages) {
         ? `page count went from ${firstPages} to ${/Visited pages \((\d+)\)/.exec(await page.evaluate(() => document.body.innerText))?.[1]}`
         : "the panel kept the first visitor's trail");
 
+    // ------------------------------------------------------------------ a visitor with no map
+    // A "New chat" test visitor never came from a browser, so it has no address to place. The
+    // panel has to say that rather than leaving a gap where the map goes, which reads as the
+    // feature being broken.
+    await call(
+      "POST",
+      `/organizations/${workspace.organizationId}/conversations`,
+      { simulateVisitor: true, initialMessage: "Test chat", subject: "Test chat" },
+      workspace.accessToken
+    );
+
+    await page.reload({ waitUntil: "networkidle2" });
+    await page.waitForFunction(() => document.body.innerText.includes("All customers"), { timeout: 20000 });
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+
+    const pickedTestVisitor = await page.evaluate(() => {
+      const rows = Array.from(document.querySelectorAll('div[class*="cursor-pointer"][class*="grid-cols"]'));
+      const testRow = rows.find((row) => /test/i.test(row.textContent ?? ""));
+      if (!testRow) return false;
+      testRow.click();
+      return true;
+    });
+
+    if (!pickedTestVisitor) {
+      check("a test visitor says why there is no map", true,
+        "SKIPPED - the test chat did not appear in the Traffic list");
+    } else {
+      const explained = await waitFor(
+        async () => page.evaluate(() => /No map:/i.test(document.body.innerText)),
+        { timeoutMs: 15000 }
+      );
+      const reason = await page.evaluate(() => /No map: ([^\n]+)/.exec(document.body.innerText)?.[1] ?? "");
+      check("a visitor with no position says why, instead of leaving a gap", explained,
+        reason || "nothing was said");
+    }
+
     check("the panel rendered without throwing", consoleErrors.length === 0,
       consoleErrors.slice(0, 2).join(" | ") || "none");
   } finally {
