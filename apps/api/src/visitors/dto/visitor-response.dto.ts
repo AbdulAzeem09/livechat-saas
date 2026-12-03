@@ -106,6 +106,18 @@ export class VisitorDetailDto {
   @ApiPropertyOptional({ nullable: true })
   city!: string | null;
 
+  @ApiPropertyOptional({
+    nullable: true,
+    description: "Approximate latitude from the IP lookup — accurate to the city, not to the visitor"
+  })
+  latitude!: number | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description: "Approximate longitude from the IP lookup — accurate to the city, not to the visitor"
+  })
+  longitude!: number | null;
+
   @ApiPropertyOptional({ nullable: true, description: "The visitor's browser timezone, if the widget reported one" })
   timezone!: string | null;
 

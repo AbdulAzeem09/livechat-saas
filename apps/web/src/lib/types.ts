@@ -402,6 +402,9 @@ export interface VisitorDetail {
   country: string | null;
   region: string | null;
   city: string | null;
+  /** From the IP lookup: accurate to the city, not to the visitor. Null for older sessions. */
+  latitude: number | null;
+  longitude: number | null;
   timezone: string | null;
   referrer: string | null;
   landingPage: string | null;

@@ -110,6 +110,10 @@ export class VisitorsService {
         ? (latestSession.metadata as Record<string, unknown>)
         : {};
     const timezone = typeof sessionMeta.timezone === "string" && sessionMeta.timezone ? sessionMeta.timezone : null;
+    // Written by the IP lookup when it succeeds; absent for localhost, private addresses and
+    // for every session recorded before the lookup started asking for coordinates.
+    const latitude = typeof sessionMeta.latitude === "number" ? sessionMeta.latitude : null;
+    const longitude = typeof sessionMeta.longitude === "number" ? sessionMeta.longitude : null;
 
     return {
       id: visitor.id,
@@ -121,6 +125,8 @@ export class VisitorsService {
       country: latestSession?.country ?? null,
       region: latestSession?.region ?? null,
       city: latestSession?.city ?? null,
+      latitude,
+      longitude,
       timezone,
       referrer: latestSession?.referrer ?? null,
       landingPage: latestSession?.landingPage ?? null,

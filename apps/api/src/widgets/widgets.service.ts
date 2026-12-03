@@ -1112,7 +1112,7 @@ export class WidgetsService {
     try {
       const clean = ip.replace(/^::ffff:/, "");
       const response = await fetch(
-        `http://ip-api.com/json/${encodeURIComponent(clean)}?fields=status,country,regionName,city,isp,proxy,hosting,mobile`,
+        `http://ip-api.com/json/${encodeURIComponent(clean)}?fields=status,country,regionName,city,lat,lon,isp,proxy,hosting,mobile`,
         { signal: AbortSignal.timeout(4000) }
       );
       if (!response.ok) {
@@ -1123,6 +1123,8 @@ export class WidgetsService {
         country?: string;
         regionName?: string;
         city?: string;
+        lat?: number;
+        lon?: number;
         isp?: string;
         proxy?: boolean;
         hosting?: boolean;
@@ -1157,7 +1159,13 @@ export class WidgetsService {
           metadata: {
             ...metadata,
             network,
-            ...(geo.isp ? { isp: geo.isp } : {})
+            ...(geo.isp ? { isp: geo.isp } : {}),
+            // Coordinates sit in metadata beside the ISP rather than in columns of their own:
+            // they are the same best-effort IP lookup, only precise enough to point a map at
+            // the right part of a city, and nothing queries or filters on them.
+            ...(typeof geo.lat === "number" && typeof geo.lon === "number"
+              ? { latitude: geo.lat, longitude: geo.lon }
+              : {})
           }
         }
       });

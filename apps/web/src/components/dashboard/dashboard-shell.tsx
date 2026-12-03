@@ -5381,6 +5381,22 @@ function ChatsScreen({
   const [visitorDetail, setVisitorDetail] = useState<VisitorDetail | null>(null);
   const visitorId = selectedConversation?.visitorId ?? null;
 
+  // The composer grows with the reply being typed. A textarea cannot size itself, so its
+  // height is reset to nothing and then set to the text's own height on every change —
+  // including after a send clears it, which is why this watches the value rather than
+  // resizing inside onChange.
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  useEffect(() => {
+    const field = composerRef.current;
+
+    if (!field) {
+      return;
+    }
+
+    field.style.height = "auto";
+    field.style.height = `${Math.min(field.scrollHeight, 160)}px`;
+  }, [composer]);
+
   // The identity panel beside a chat: fetched once per visitor, not on every message.
   useEffect(() => {
     if (!accessToken || !organizationId || !visitorId) {
@@ -5719,9 +5735,9 @@ function ChatsScreen({
               ) : null}
 
             <form className="shrink-0 border-t border-[#303036] p-4" onSubmit={onSendMessage}>
-              <div className="flex items-center gap-2 rounded-full bg-white px-4 py-2 text-slate-900 shadow-lg">
+              <div className="flex items-end gap-2 rounded-2xl bg-white px-4 py-2 text-slate-900 shadow-lg">
                 <label
-                  className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full text-slate-500 hover:bg-slate-100"
+                  className="mb-0.5 grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full text-slate-500 hover:bg-slate-100"
                   title="Attach file"
                 >
                   <Paperclip className="h-4 w-4" aria-hidden />
@@ -5739,17 +5755,27 @@ function ChatsScreen({
                     type="file"
                   />
                 </label>
-                <input
-                  className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-slate-500"
+                <textarea
+                  className="min-h-[2.25rem] w-full flex-1 resize-none self-center bg-transparent py-1.5 text-sm leading-6 outline-none placeholder:text-slate-500"
                   onChange={(event) => {
                     setComposer(event.target.value);
                     onTyping(event.target.value);
                   }}
+                  onKeyDown={(event) => {
+                    // Enter sends, as it did when this was a one-line field. Shift+Enter is how
+                    // you get a new line now that there is more than one to get.
+                    if (event.key === "Enter" && !event.shiftKey) {
+                      event.preventDefault();
+                      event.currentTarget.form?.requestSubmit();
+                    }
+                  }}
                   placeholder="Write a message..."
+                  ref={composerRef}
+                  rows={1}
                   value={composer}
                 />
                 <button
-                  className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#0067ff] text-white hover:bg-[#0050c7]"
+                  className="mb-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#0067ff] text-white hover:bg-[#0050c7]"
                   disabled={isSending}
                   type="submit"
                 >
@@ -6018,9 +6044,16 @@ function ChatsScreen({
 }
 
 /**
- * Who is on the other end of the chat. No map: a photographic tile needs coordinates we don't
- * geocode (and a paid API key to fetch them), so location is shown as the plain city/region/
- * country the same lookup that already feeds Traffic gives us — accurate, just not a picture.
+ * Who is on the other end of the chat, including roughly where they are.
+ *
+ * The map comes from the same free IP lookup that already fills in city and country, drawn
+ * with OpenStreetMap's embed, so it needs no key and nothing is sent to a third party beyond
+ * the coordinates themselves. Those coordinates place the visitor's network, not the visitor:
+ * usually the middle of their city, and the wrong city entirely on a VPN. The caption says so,
+ * because a map looks far more certain than an IP lookup has any right to be.
+ *
+ * Sessions recorded before the lookup asked for coordinates have none, and those still show
+ * the plain city/region/country line on its own.
  */
 function VisitorIdentityCard({ detail }: { detail: VisitorDetail | null }) {
   if (!detail) {
@@ -6034,6 +6067,22 @@ function VisitorIdentityCard({ detail }: { detail: VisitorDetail | null }) {
 
   const name = detail.name?.trim() || detail.email || "Website visitor";
   const location = [detail.city, detail.region, detail.country].filter(Boolean).join(", ");
+
+  // A box roughly a city wide around the point, which is as much precision as an IP lookup
+  // supports. Zooming closer would only draw a confident pin on an arbitrary street.
+  const hasPosition =
+    typeof detail.latitude === "number" &&
+    typeof detail.longitude === "number" &&
+    Number.isFinite(detail.latitude) &&
+    Number.isFinite(detail.longitude);
+  const span = 0.35;
+  const mapSrc = hasPosition
+    ? `https://www.openstreetmap.org/export/embed.html?bbox=${(detail.longitude as number) - span}%2C${
+        (detail.latitude as number) - span
+      }%2C${(detail.longitude as number) + span}%2C${(detail.latitude as number) + span}&layer=mapnik&marker=${
+        detail.latitude
+      }%2C${detail.longitude}`
+    : "";
 
   let localTime: string | null = null;
   if (detail.timezone) {
@@ -6081,6 +6130,30 @@ function VisitorIdentityCard({ detail }: { detail: VisitorDetail | null }) {
           </p>
         )}
       </div>
+
+      {hasPosition && (
+        <div className="mt-4">
+          <div className="overflow-hidden rounded-lg border border-[#303036]">
+            <iframe
+              // Tall enough that OpenStreetMap's own attribution strip, which is a fixed
+              // height and cannot be styled from out here, does not cover the map itself.
+              className="block h-52 w-full border-0"
+              loading="lazy"
+              referrerPolicy="no-referrer"
+              src={mapSrc}
+              title={location ? `Approximate location: ${location}` : "Approximate location"}
+            />
+          </div>
+          <a
+            className="mt-1.5 block text-[10px] text-white/40 hover:text-white/70"
+            href={`https://www.openstreetmap.org/?mlat=${detail.latitude}&mlon=${detail.longitude}#map=11/${detail.latitude}/${detail.longitude}`}
+            rel="noopener noreferrer"
+            target="_blank"
+          >
+            Approximate — from their IP, not their device. Open larger map ↗
+          </a>
+        </div>
+      )}
 
       <div className="mt-4 space-y-2.5 border-t border-[#303036] pt-4 text-xs">
         <p className="font-bold text-white/60">Additional info</p>
@@ -15139,7 +15212,7 @@ function MessageTimeline({ messages }: { messages: Message[] }) {
         if (isNote) {
           return (
             <div className="lc-msg-in flex justify-center" key={message.id}>
-              <div className="max-w-[88%] rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+              <div className="max-w-[88%] whitespace-pre-wrap break-words rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
                 <span className="mb-0.5 block font-bold">🔒 Private note (team only)</span>
                 {message.body}
               </div>
@@ -15232,7 +15305,8 @@ function MessageTimeline({ messages }: { messages: Message[] }) {
                   );
                 }
 
-                return <p>{message.body ?? "Attachment"}</p>;
+                // Agents can write several lines now, so the bubble has to keep them.
+                return <p className="whitespace-pre-wrap break-words">{message.body ?? "Attachment"}</p>;
               })()}
               <p className={cn("mt-2 flex items-center gap-1 text-[10px]", timeClass)}>
                 {formatTime(message.createdAt)}
