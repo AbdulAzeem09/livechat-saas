@@ -6055,7 +6055,7 @@ function ChatsScreen({
  * Sessions recorded before the lookup asked for coordinates have none, and those still show
  * the plain city/region/country line on its own.
  */
-function VisitorIdentityCard({ detail }: { detail: VisitorDetail | null }) {
+function VisitorIdentityCard({ detail, live }: { detail: VisitorDetail | null; live?: LiveVisitor }) {
   if (!detail) {
     return (
       <div className="rounded-lg border border-[#303036] p-4">
@@ -6067,6 +6067,9 @@ function VisitorIdentityCard({ detail }: { detail: VisitorDetail | null }) {
 
   const name = detail.name?.trim() || detail.email || "Website visitor";
   const location = [detail.city, detail.region, detail.country].filter(Boolean).join(", ");
+  // On Traffic the row is already on screen and refreshes on its own poll, so it is the
+  // fresher source for what the visitor is doing right now.
+  const currentPage = live?.currentPage ?? null;
 
   // A box roughly a city wide around the point, which is as much precision as an IP lookup
   // supports. Zooming closer would only draw a confident pin on an arbitrary street.
@@ -6171,9 +6174,107 @@ function VisitorIdentityCard({ detail }: { detail: VisitorDetail | null }) {
           <Globe2 className="h-3.5 w-3.5 shrink-0 text-white/40" aria-hidden />
           Came from: {cameFrom}
         </div>
+        {currentPage && (
+          <div className="flex items-start gap-2 text-white/75">
+            <MousePointer2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-white/40" aria-hidden />
+            <span className="min-w-0 break-all">Reading now: {prettyPath(currentPage)}</span>
+          </div>
+        )}
       </div>
+
+      {detail.recentPages.length > 0 && (
+        <div className="mt-4 border-t border-[#303036] pt-4 text-xs">
+          <p className="mb-2.5 font-bold text-white/60">Visited pages ({detail.recentPages.length})</p>
+          <ol className="space-y-2">
+            {detail.recentPages.slice(0, 8).map((page, index) => (
+              <li className="flex items-start gap-2 text-white/70" key={`${page.url}-${page.viewedAt}-${index}`}>
+                <span className="mt-0.5 shrink-0 text-white/30">{index + 1}.</span>
+                <span className="min-w-0">
+                  <span className="block break-all">{page.title?.trim() || prettyPath(page.url)}</span>
+                  <span className="block text-[10px] text-white/35">{relativeTime(page.viewedAt)}</span>
+                </span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+
+      {(detail.ip || detail.userAgent || detail.isp) && (
+        <div className="mt-4 space-y-2.5 border-t border-[#303036] pt-4 text-xs">
+          <p className="font-bold text-white/60">Technology</p>
+          {detail.ip && (
+            <p className="text-white/70">
+              <span className="text-white/45">IP address:</span> {detail.ip}
+            </p>
+          )}
+          {detail.userAgent && (
+            <>
+              <p className="text-white/70">
+                <span className="text-white/45">OS/Device:</span> {describePlatform(detail.userAgent)}
+              </p>
+              <p className="text-white/70">
+                <span className="text-white/45">Browser:</span> {describeBrowser(detail.userAgent)}
+              </p>
+            </>
+          )}
+          {detail.isp && (
+            <p className="text-white/70">
+              <span className="text-white/45">Provider:</span> {detail.isp}
+              {detail.network && detail.network !== "residential" ? (
+                // A VPN or datacenter address means the city above is where the exit node
+                // is, not where the person is. Worth saying next to the provider.
+                <span className="ml-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                  {detail.network}
+                </span>
+              ) : null}
+            </p>
+          )}
+        </div>
+      )}
     </div>
   );
+}
+
+/** "/pricing" rather than the whole URL, which never fits the panel. */
+function prettyPath(url: string): string {
+  try {
+    const parsed = new URL(url);
+    return `${parsed.pathname}${parsed.search}` || "/";
+  } catch {
+    return url;
+  }
+}
+
+/**
+ * Names the OS and browser from the user agent. Deliberately shallow: these strings exist to
+ * tell an agent "they are on a phone" or "that is why the page looks wrong", not to drive
+ * anything, so an unrecognised agent says so rather than guessing.
+ */
+function describePlatform(userAgent: string): string {
+  const ua = userAgent.toLowerCase();
+
+  if (ua.includes("iphone")) return "iPhone (iOS)";
+  if (ua.includes("ipad")) return "iPad (iPadOS)";
+  if (ua.includes("android")) return ua.includes("mobile") ? "Android phone" : "Android tablet";
+  if (ua.includes("windows nt 10")) return "Windows (10/11)";
+  if (ua.includes("windows")) return "Windows";
+  if (ua.includes("mac os x")) return "macOS";
+  if (ua.includes("cros")) return "ChromeOS";
+  if (ua.includes("linux")) return "Linux";
+  return "Unknown device";
+}
+
+function describeBrowser(userAgent: string): string {
+  const ua = userAgent.toLowerCase();
+
+  // Order matters: Edge and Opera both claim to be Chrome, and Chrome claims to be Safari.
+  if (ua.includes("edg/")) return "Edge";
+  if (ua.includes("opr/") || ua.includes("opera")) return "Opera";
+  if (ua.includes("headless")) return "Headless browser";
+  if (ua.includes("firefox")) return "Firefox";
+  if (ua.includes("chrome")) return "Chrome";
+  if (ua.includes("safari")) return "Safari";
+  return "Unknown browser";
 }
 
 function ChannelSetup({ onAction }: { onAction: (message: string) => void }) {
@@ -6390,10 +6491,41 @@ function TrafficScreen({
   for (const tabName of TRAFFIC_TABS) {
     counts[tabName] = liveVisitors.filter((v) => inTab(v, tabName)).length;
   }
+
+  const [selectedVisitorId, setSelectedVisitorId] = useState<string | null>(null);
+  const [selectedDetail, setSelectedDetail] = useState<VisitorDetail | null>(null);
+
+  useEffect(() => {
+    if (!accessToken || !organizationId || !selectedVisitorId) {
+      setSelectedDetail(null);
+      return;
+    }
+
+    let cancelled = false;
+    // Clear first: the panel must not show the previous visitor's city while the next
+    // one is loading.
+    setSelectedDetail(null);
+    void getVisitorDetail(organizationId, selectedVisitorId, accessToken)
+      .then((detail) => {
+        if (!cancelled) setSelectedDetail(detail);
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [accessToken, organizationId, selectedVisitorId]);
   const visible = liveVisitors.filter((v) => inTab(v, tab));
 
+  // Clicking a row opens the same panel the agent gets beside a chat, so Traffic answers
+  // "who is this?" without having to start one. The row already carries what the table
+  // shows; everything else — coordinates, the pages they walked, their browser — comes
+  // from the detail endpoint, fetched only for the visitor actually being looked at.
+  const selected = visible.find((visitor) => visitor.id === selectedVisitorId) ?? null;
+
   return (
-    <div className="min-h-full bg-[#1f1f23] text-white">
+    <div className="grid min-h-full grid-cols-1 bg-[#1f1f23] text-white xl:grid-cols-[minmax(0,1fr)_320px]">
+      <div className="min-w-0">
       {/* Tabs */}
       <div className="flex items-center gap-1 overflow-x-auto border-b border-[#303036] px-2 text-sm">
         {TRAFFIC_TABS.map((tabName) => (
@@ -6477,8 +6609,12 @@ function TrafficScreen({
             const typing = typingPreviews[visitor.id];
             return (
               <div
-                className="grid grid-cols-[1.2fr_1.1fr_1.1fr_0.9fr_1.1fr_1.1fr_1fr_0.9fr_0.8fr] items-center text-sm hover:bg-white/[0.03]"
+                className={cn(
+                  "grid cursor-pointer grid-cols-[1.2fr_1.1fr_1.1fr_0.9fr_1.1fr_1.1fr_1fr_0.9fr_0.8fr] items-center text-sm hover:bg-white/[0.03]",
+                  selectedVisitorId === visitor.id && "bg-white/[0.06]"
+                )}
                 key={visitor.id}
+                onClick={() => setSelectedVisitorId(visitor.id)}
               >
                 <div className="flex min-w-0 items-center gap-2 px-3 py-2.5">
                   <span className={cn("grid h-6 w-6 shrink-0 place-items-center rounded-full text-[10px] font-bold text-white", avatarColor(name))}>
@@ -6591,6 +6727,17 @@ function TrafficScreen({
           </div>
         </div>
       )}
+      </div>
+
+      <aside className="border-t border-[#303036] p-4 xl:border-l xl:border-t-0">
+        {selected ? (
+          <VisitorIdentityCard detail={selectedDetail} live={selected} />
+        ) : (
+          <p className="text-sm text-white/45">
+            Pick someone on the left to see where they are and what they have been reading.
+          </p>
+        )}
+      </aside>
     </div>
   );
 }

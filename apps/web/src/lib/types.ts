@@ -410,6 +410,17 @@ export interface VisitorDetail {
   landingPage: string | null;
   visitCount: number;
   chatCount: number;
+  ip: string | null;
+  userAgent: string | null;
+  isp: string | null;
+  network: string | null;
+  recentPages: VisitorPageView[];
+}
+
+export interface VisitorPageView {
+  url: string;
+  title: string | null;
+  viewedAt: string;
 }
 
 export interface ReportEngagement {

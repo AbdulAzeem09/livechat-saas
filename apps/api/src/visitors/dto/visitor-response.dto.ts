@@ -77,6 +77,17 @@ export class StartChatResponseDto {
   message!: MessageDto;
 }
 
+export class VisitorPageViewDto {
+  @ApiProperty()
+  url!: string;
+
+  @ApiPropertyOptional({ nullable: true })
+  title!: string | null;
+
+  @ApiProperty()
+  viewedAt!: Date;
+}
+
 /** The panel beside a chat: who they are, where they are, and whether they've been here before. */
 export class VisitorDetailDto {
   @ApiProperty()
@@ -132,4 +143,22 @@ export class VisitorDetailDto {
 
   @ApiProperty({ description: "How many chats they've started, ever" })
   chatCount!: number;
+
+  @ApiPropertyOptional({ nullable: true, description: "Visitor IP address" })
+  ip!: string | null;
+
+  @ApiPropertyOptional({ nullable: true, description: "Raw user agent, for naming the browser and OS" })
+  userAgent!: string | null;
+
+  @ApiPropertyOptional({ nullable: true, description: "Internet provider (ISP) name" })
+  isp!: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description: "Network type of the visitor's IP: vpn | hosting | mobile | residential"
+  })
+  network!: string | null;
+
+  @ApiProperty({ type: [VisitorPageViewDto], description: "The pages they have looked at, most recent first" })
+  recentPages!: VisitorPageViewDto[];
 }

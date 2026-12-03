@@ -94,13 +94,21 @@ export class VisitorsService {
       throw new NotFoundException("Visitor not found");
     }
 
-    const [latestSession, visitCount, chatCount] = await Promise.all([
+    const [latestSession, visitCount, chatCount, recentPages] = await Promise.all([
       this.prisma.visitorSession.findFirst({
         where: { organizationId, visitorId },
         orderBy: { startedAt: "desc" }
       }),
       this.prisma.visitorSession.count({ where: { organizationId, visitorId } }),
-      this.prisma.conversation.count({ where: { organizationId, visitorId } })
+      this.prisma.conversation.count({ where: { organizationId, visitorId } }),
+      // Enough of a trail for an agent to see what the visitor was looking at before they
+      // asked, without turning the panel into a log.
+      this.prisma.visitorPageView.findMany({
+        where: { organizationId, visitorId },
+        orderBy: { viewedAt: "desc" },
+        take: 20,
+        select: { url: true, title: true, viewedAt: true }
+      })
     ]);
 
     // The widget reports the visitor's own timezone once, at session start — there is no
@@ -131,7 +139,13 @@ export class VisitorsService {
       referrer: latestSession?.referrer ?? null,
       landingPage: latestSession?.landingPage ?? null,
       visitCount,
-      chatCount
+      chatCount,
+      ip: visitor.lastIp ?? null,
+      userAgent: visitor.userAgent ?? null,
+      // ISP and network type share the session metadata with the coordinates above.
+      isp: typeof sessionMeta.isp === "string" ? sessionMeta.isp : null,
+      network: typeof sessionMeta.network === "string" ? sessionMeta.network : null,
+      recentPages
     };
   }
 
