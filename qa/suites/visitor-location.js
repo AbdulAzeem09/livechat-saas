@@ -105,9 +105,27 @@ async function arrive(workspace, externalId, ip) {
   const localVisitorId = (await liveVisitorIds(workspace)).find((id) => id !== visitorId);
   const localDetail = await detailFor(workspace, localVisitorId);
 
-  check("a visitor the lookup cannot place has no coordinates",
-    localDetail?.latitude === null && localDetail?.longitude === null,
-    `${localDetail?.latitude}, ${localDetail?.longitude}`);
+  // Only a deployment that trusts the forwarded address will have recorded this visitor as
+  // coming from localhost. Behind a real proxy the API deliberately ignores what the caller
+  // claims and uses the connecting address instead — the protection client-ip.js pins down —
+  // so there the visitor is placed, correctly, and there is nothing to assert here.
+  const liveRows = await call(
+    "GET",
+    `/organizations/${workspace.organizationId}/visitors/live`,
+    undefined,
+    workspace.accessToken
+  );
+  const localRow = (Array.isArray(liveRows.data) ? liveRows.data : []).find((row) => row.id === localVisitorId);
+  const headerWasHonoured = (localRow?.ip ?? "").replace(/^::ffff:/, "") === "127.0.0.1";
+
+  if (!headerWasHonoured) {
+    check("a visitor the lookup cannot place has no coordinates", true,
+      `SKIPPED - this deployment ignores the claimed address (recorded ${localRow?.ip ?? "none"}), so the visitor is placeable`);
+  } else {
+    check("a visitor the lookup cannot place has no coordinates",
+      localDetail?.latitude === null && localDetail?.longitude === null,
+      `${localDetail?.latitude}, ${localDetail?.longitude}`);
+  }
 
   finish();
 })();
